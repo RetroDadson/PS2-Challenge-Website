@@ -202,3 +202,62 @@ test("an admin gives an anonymous gift from the review queue to a viewer", async
   await page.getByRole("button", { name: "PlaywrightSub" }).click();
   await expect(page.getByRole("article", { name: /for PlaywrightSub/ }).filter({ hasText: "Anonymous gift given by PlaywrightAdmin" })).toContainText("Tier 2 · Gifted subs ×2 · 4 entries");
 });
+
+test("an admin turns on chat announcements and a new sub is announced", async ({ page, baseURL }) => {
+  await signIn(page.context(), baseURL, admin);
+  await page.goto("/admin/sub-picks?tab=twitch");
+  const chat = page.getByRole("region", { name: "Chat Announcements" });
+  await expect(chat.getByText(/^playwrightbot \(connected /)).toBeVisible();
+  await expect(chat.getByText(/^Allowed on /)).toBeVisible();
+  await expect(chat.getByRole("link", { name: "Reconnect Chat Bot" })).toHaveAttribute("href", "/api/admin/chat/authorize-bot");
+  await chat.getByRole("button", { name: "Send Test Message" }).click();
+  await expect(chat.getByText(/^Sent: \[Test\] Thanks PlaywrightAdmin!/)).toBeVisible();
+
+  await chat.getByRole("button", { name: "Copy Bot Login Link" }).click();
+  await expect(chat.getByText(/Open it in a private window and log in to Twitch as the bot\./)).toBeVisible();
+  const botLink = new URL(await chat.getByLabel("Bot login link").inputValue());
+  expect(botLink.origin + botLink.pathname).toBe("https://id.twitch.tv/oauth2/authorize");
+  expect(botLink.searchParams.get("scope")).toBe("user:bot user:write:chat");
+  expect(botLink.searchParams.get("redirect_uri")).toBe(`${baseURL}/api/auth/callback`);
+
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("Announce new sub picks in Twitch chat").check();
+  await page.getByRole("textbox", { name: "Chat message" }).fill("{user} earned {picks} sub pick{s} and has {total} to spend: {url}");
+  await expect(page.getByLabel("Chat message preview")).toHaveText(`ViewerName earned 2 sub picks and has 3 to spend: ${baseURL}/sub-picks/mine`);
+  await page.getByRole("button", { name: "Save Settings" }).click();
+  await expect(page.getByText(/Settings saved/)).toBeVisible();
+
+  const body = JSON.stringify({
+    subscription: { id: "e2e-sub", type: "channel.subscribe", version: "1", status: "enabled" },
+    event: { user_id: "8080", user_login: "e2echatter", user_name: "E2EChatter", tier: "1000", is_gift: false }
+  });
+  const messageId = "e2e-chat-sub";
+  const timestamp = new Date().toISOString();
+  const response = await page.request.post("/api/eventsub/webhook", {
+    data: body,
+    headers: {
+      "content-type": "application/json",
+      "twitch-eventsub-message-id": messageId,
+      "twitch-eventsub-message-timestamp": timestamp,
+      "twitch-eventsub-message-type": "notification",
+      "twitch-eventsub-message-signature": eventSubSignature(messageId, timestamp, Buffer.from(body), eventSubSecret("playwright-secret")!)
+    }
+  });
+  expect(response.status()).toBe(204);
+
+  await page.getByRole("tab", { name: "Entries" }).click();
+  await page.getByRole("button", { name: "E2EChatter" }).click();
+  await expect(page.getByRole("article", { name: /for E2EChatter/ })).toContainText("Announced in chat");
+
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("Announce new sub picks in Twitch chat").uncheck();
+  await page.getByRole("button", { name: "Save Settings" }).click();
+  await expect(page.getByText(/Settings saved/)).toBeVisible();
+});
+
+test("the bot login link result page explains what happened", async ({ page }) => {
+  await page.goto("/chat-bot-connected?result=connected&bot=playwrightbot");
+  await expect(page.getByText("Chat bot connected as playwrightbot.")).toBeVisible();
+  await page.goto("/chat-bot-connected?result=expired");
+  await expect(page.getByText(/expired or was already used/)).toBeVisible();
+});

@@ -81,6 +81,8 @@ export class SubPickService {
           ...(patch.tier3Entries === undefined ? {} : { tier3_entries: patch.tier3Entries }),
           ...(patch.spinDurationSeconds === undefined ? {} : { spin_duration_seconds: patch.spinDurationSeconds }),
           ...(patch.overlayMessage === undefined ? {} : { overlay_message: patch.overlayMessage }),
+          ...(patch.chatAnnouncementsEnabled === undefined ? {} : { chat_announcements_enabled: patch.chatAnnouncementsEnabled }),
+          ...(patch.chatMessage === undefined ? {} : { chat_message: patch.chatMessage }),
           updated_by_user_id: actor.id,
           updated_at: new Date()
         })
@@ -120,6 +122,8 @@ export class SubPickService {
       notes: grant.notes,
       createdBy: grant.created_by,
       createdAt: grant.created_at.toISOString(),
+      chatAnnouncedAt: grant.chat_announced_at?.toISOString() ?? null,
+      chatError: grant.chat_error,
       entries: (entriesByGrant.get(grant.grant_id) ?? []).map(toEntryDto)
     }));
   }
@@ -494,7 +498,9 @@ function toSettingsDto(row: SettingsRow): SubPickSettingsDto {
     tier2Entries: row.tier2_entries,
     tier3Entries: row.tier3_entries,
     spinDurationSeconds: row.spin_duration_seconds,
-    overlayMessage: row.overlay_message
+    overlayMessage: row.overlay_message,
+    chatAnnouncementsEnabled: row.chat_announcements_enabled,
+    chatMessage: row.chat_message
   };
 }
 

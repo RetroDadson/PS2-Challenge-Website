@@ -24,6 +24,7 @@ import { registerAuthRoutes } from "./routes/authRoutes.js";
 import { registerChallengeRunnerRoutes } from "./routes/challengeRunnerRoutes.js";
 import { registerGamesRoutes } from "./routes/gamesRoutes.js";
 import { registerHealthRoutes } from "./routes/healthRoutes.js";
+import { registerChatAdminRoutes } from "./routes/chatAdminRoutes.js";
 import { registerEventSubAdminRoutes } from "./routes/eventSubAdminRoutes.js";
 import { registerEventSubRoutes } from "./routes/eventSubRoutes.js";
 import { registerPublicSiteRoutes } from "./routes/publicSiteRoutes.js";
@@ -36,6 +37,7 @@ import { registerVotesRoutes } from "./routes/votesRoutes.js";
 import { CoverImageRefreshService, type CoverImageRefreshResult } from "./services/coverImageService.js";
 import { GameService } from "./services/gameService.js";
 import { HowLongToBeatRefreshService, type HowLongToBeatDueRefreshResult } from "./services/howLongToBeatService.js";
+import { ChatAnnouncementService } from "./services/chatAnnouncementService.js";
 import { EventSubAdminService } from "./services/eventSubAdminService.js";
 import { EventSubService } from "./services/eventSubService.js";
 import { SubDrawService } from "./services/subDrawService.js";
@@ -215,8 +217,12 @@ export async function buildApp(config: AppConfig, dependencies: AppDependencies 
   const voteService = new VoteService(pool, dbClient.db);
   const subPickService = new SubPickService(dbClient.db);
   const subDrawService = new SubDrawService(dbClient.db, dependencies.clock);
-  const eventSubService = new EventSubService(dbClient.db, subPickService);
   const twitchApi = dependencies.twitchApi ?? new TwitchApiClient(config);
+  const chatAnnouncementService = new ChatAnnouncementService(dbClient.db, twitchApi, config, {
+    logger: app.log,
+    onAnnouncementChanged: () => realtimeHub.broadcastSubPicksUpdated()
+  });
+  const eventSubService = new EventSubService(dbClient.db, subPickService, chatAnnouncementService);
   const twitchUserLookup = dependencies.twitchUserLookup ?? twitchApi;
   const eventSubAdminService = new EventSubAdminService(dbClient.db, twitchApi, config);
 
@@ -226,7 +232,7 @@ export async function buildApp(config: AppConfig, dependencies: AppDependencies 
   app.get("/wheelHub", { websocket: true }, (socket) => realtimeHub.register("wheel", socket));
 
   await registerHealthRoutes(app, () => dbClient.db.selectFrom("platform_types").select("platform").limit(1).executeTakeFirst());
-  registerAuthRoutes(app, userRepository, config, eventSubAdminService);
+  registerAuthRoutes(app, userRepository, config, eventSubAdminService, chatAnnouncementService);
   await registerUserRoutes(app, userRepository, config);
   await registerAdminRoutes(app, userRepository, config, twitchStatsService, realtimeHub);
   await registerChallengeRunnerRoutes(
@@ -246,6 +252,7 @@ export async function buildApp(config: AppConfig, dependencies: AppDependencies 
   registerSubPickStatsRoute(app, new SubPickStatsService(dbClient.db, subDrawService, gameService));
   await registerEventSubRoutes(app, eventSubService, config, realtimeHub);
   registerEventSubAdminRoutes(app, eventSubAdminService, eventSubService, userRepository, config, realtimeHub);
+  registerChatAdminRoutes(app, chatAnnouncementService, userRepository, config, realtimeHub);
   await registerPublicSiteRoutes(app, config);
 
   const clientDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../client/dist");

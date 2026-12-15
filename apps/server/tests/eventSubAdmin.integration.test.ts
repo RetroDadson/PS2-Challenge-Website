@@ -218,10 +218,16 @@ describe("Twitch EventSub admin", () => {
     await db.pool.query("UPDATE eventsub_state SET revoked_at = CURRENT_TIMESTAMP, revoked_reason = 'user_removed'");
     expect(await status()).toMatchObject({ revokedReason: "user_removed", authorizedAt: null });
 
-    await service.recordAuthorization("500", { id: 1, username: "StreamAdmin" });
+    await service.recordAuthorization("500", { id: 1, username: "StreamAdmin" }, true);
     const after = await status();
     expect(after).toMatchObject({ authorizedBy: "StreamAdmin", revokedAt: null, revokedReason: null });
     expect(Date.parse(after.authorizedAt)).not.toBeNaN();
+    const channelBot = await db.pool.query("SELECT channel_bot_authorized_at FROM eventsub_state");
+    expect(channelBot.rows[0].channel_bot_authorized_at).not.toBeNull();
+
+    await service.recordAuthorization("500", { id: 1, username: "StreamAdmin" }, false);
+    const withoutBot = await db.pool.query("SELECT channel_bot_authorized_at FROM eventsub_state");
+    expect(withoutBot.rows[0].channel_bot_authorized_at).toBeNull();
     await closeDbClient(client);
   });
 });

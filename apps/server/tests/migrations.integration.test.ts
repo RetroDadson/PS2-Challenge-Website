@@ -19,7 +19,8 @@ const expectedMigrationRecords = [
   "008_add_progress_death_counter",
   "009_add_sub_pick_entries",
   "010_add_eventsub_messages",
-  "011_add_sub_draws"
+  "011_add_sub_draws",
+  "012_add_chat_announcements"
 ];
 
 describe("database migrations", () => {

@@ -18,7 +18,10 @@ const fakeSubscriptions: Array<Record<string, unknown>> = [];
 const twitchApi = {
   getUserByLogin: async (login: string) => twitchUsers.find((user) => user.login === login.toLocaleLowerCase("en-GB")) ?? null,
   get: async <T>() => ({ data: fakeSubscriptions }) as T,
-  post: async <T>(_url: URL, body: { type: string; condition: unknown; transport: { callback: string } }) => {
+  post: async <T>(url: URL, body: { type: string; condition: unknown; transport: { callback: string } }) => {
+    if (url.pathname.endsWith("/chat/messages")) {
+      return { data: [{ message_id: "playwright-chat", is_sent: true, drop_reason: null }] } as T;
+    }
     fakeSubscriptions.push({
       id: `playwright-${fakeSubscriptions.length + 1}`,
       type: body.type,
@@ -66,6 +69,11 @@ async function main() {
 
 async function seedDatabase(client: DbClient) {
   const db = client.db;
+  await db
+    .updateTable("eventsub_state")
+    .set({ broadcaster_user_id: "500", channel_bot_authorized_at: new Date(), bot_user_id: "700", bot_login: "playwrightbot", bot_site_url: `http://127.0.0.1:${port}`, bot_authorized_at: new Date() })
+    .where("id", "=", 1)
+    .execute();
   const adminRole = await db.selectFrom("roles").select("id").where("name", "=", "Admin").executeTakeFirstOrThrow();
   const userRole = await db.selectFrom("roles").select("id").where("name", "=", "User").executeTakeFirstOrThrow();
 

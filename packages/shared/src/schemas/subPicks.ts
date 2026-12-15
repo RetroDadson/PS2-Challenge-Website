@@ -19,7 +19,9 @@ export const subPickSettingsSchema = z.object({
   tier2Entries: entryValue,
   tier3Entries: entryValue,
   spinDurationSeconds: z.number().int().min(1).max(120),
-  overlayMessage: z.string().trim().min(1, "Overlay message is required").max(300, "Overlay message cannot exceed 300 characters")
+  overlayMessage: z.string().trim().min(1, "Overlay message is required").max(300, "Overlay message cannot exceed 300 characters"),
+  chatAnnouncementsEnabled: z.boolean(),
+  chatMessage: z.string().trim().min(1, "Chat message is required").max(400, "Chat message cannot exceed 400 characters")
 });
 
 export const updateSubPickSettingsRequestSchema = subPickSettingsSchema.partial().strict();
@@ -86,6 +88,8 @@ export const subGrantSchema = z.object({
   notes: z.string().nullable(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
+  chatAnnouncedAt: z.string().nullable(),
+  chatError: z.string().nullable(),
   entries: z.array(subEntrySchema)
 });
 
@@ -203,4 +207,19 @@ export function subDrawSchedule(nextGameNumber: number): SubDrawScheduleDto {
     nextHundredDrawGameNumber,
     gamesUntilNextHundredDraw: nextHundredDrawGameNumber - nextGameNumber
   };
+}
+
+export const chatMessageMaxLength = 500;
+
+export type ChatMessageValues = { user: string; picks: number; total: number; url: string };
+
+export function renderChatMessage(template: string, values: ChatMessageValues): string {
+  const replacements: Record<string, string> = {
+    user: values.user,
+    picks: String(values.picks),
+    s: values.picks === 1 ? "" : "s",
+    total: String(values.total),
+    url: values.url
+  };
+  return template.replaceAll(/\{(user|picks|s|total|url)\}/g, (_match, key: string) => replacements[key] ?? "").slice(0, chatMessageMaxLength);
 }

@@ -1,6 +1,7 @@
 import { subTierSchema, type AssignEventSubReviewRequest, type EventSubReviewItemDto, type EventSubReviewResultDto } from "@ps2-challenge/shared";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { Database, EventSubMessageStatus } from "../db/kysely.js";
+import type { GrantAnnouncer } from "./chatAnnouncementService.js";
 import type { EventSubGrantInput, SubPickService } from "./subPickService.js";
 
 export const eventSubSubscriptionTypes = ["channel.subscribe", "channel.subscription.message", "channel.subscription.gift"] as const;
@@ -43,7 +44,8 @@ export type EventSubReviewActor = { id: number; username: string };
 export class EventSubService {
   constructor(
     private readonly db: Kysely<Database>,
-    private readonly subPicks: Pick<SubPickService, "createEventSubGrant">
+    private readonly subPicks: Pick<SubPickService, "createEventSubGrant">,
+    private readonly announcer?: GrantAnnouncer
   ) {}
 
   async handleNotification(messageId: string, subscriptionType: string, event: EventPayload): Promise<EventSubOutcome> {
@@ -51,7 +53,7 @@ export class EventSubService {
       return "duplicate";
     }
     try {
-      return await this.db.transaction().execute(async (transaction) => {
+      const handled = await this.db.transaction().execute(async (transaction) => {
         const decision = await this.matchRenewal(transaction, subscriptionType, decideEventSubNotification(subscriptionType, event));
         const grantId = await this.grantFor(transaction, decision);
         const status = outcomeStatus(decision);
@@ -67,8 +69,10 @@ export class EventSubService {
             grant_id: grantId
           })
           .execute();
-        return status;
+        return { status, newGrantId: newGrant(decision, grantId) };
       });
+      this.announce(handled.newGrantId);
+      return handled.status;
     } catch (error) {
       if (isUniqueViolation(error)) {
         return "duplicate";
@@ -127,8 +131,8 @@ export class EventSubService {
     }));
   }
 
-  assignReview(actor: EventSubReviewActor, messageId: string, viewer: AssignEventSubReviewRequest): Promise<EventSubReviewResultDto> {
-    return this.db.transaction().execute(async (transaction) => {
+  async assignReview(actor: EventSubReviewActor, messageId: string, viewer: AssignEventSubReviewRequest): Promise<EventSubReviewResultDto> {
+    const result = await this.db.transaction().execute(async (transaction) => {
       const row = await this.lockReviewItem(transaction, messageId);
       if (row.status !== "needs_review" || row.subscription_type !== "channel.subscription.gift") {
         throw new EventSubReviewError("Only anonymous gifts waiting for review can be given to a viewer", 409);
@@ -143,8 +147,10 @@ export class EventSubService {
         notes: `Anonymous gift given by ${actor.username}`
       });
       await this.resolve(transaction, actor, messageId, { status: "resolved", grant_id: grantId, error: row.error }, "eventsub.review.assign", { twitchUserId: viewer.twitchUserId, grantId });
-      return { messageId, status: "resolved", grantId, error: null };
+      return { messageId, status: "resolved" as const, grantId, error: null };
     });
+    this.announce(result.grantId);
+    return result;
   }
 
   dismissReview(actor: EventSubReviewActor, messageId: string): Promise<EventSubReviewResultDto> {
@@ -158,8 +164,8 @@ export class EventSubService {
     });
   }
 
-  retryReview(actor: EventSubReviewActor, messageId: string): Promise<EventSubReviewResultDto> {
-    return this.db.transaction().execute(async (transaction) => {
+  async retryReview(actor: EventSubReviewActor, messageId: string): Promise<EventSubReviewResultDto> {
+    const retried = await this.db.transaction().execute(async (transaction): Promise<{ result: EventSubReviewResultDto; newGrantId: number | null }> => {
       const row = await this.lockReviewItem(transaction, messageId);
       if (row.status !== "failed") {
         throw new EventSubReviewError("Only failed events can be retried", 409);
@@ -170,14 +176,22 @@ export class EventSubService {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await transaction.updateTable("eventsub_messages").set({ error: message }).where("message_id", "=", messageId).execute();
-        return { messageId, status: "failed", grantId: null, error: message };
+        return { result: { messageId, status: "failed", grantId: null, error: message }, newGrantId: null };
       }
       const grantId = await this.grantFor(transaction, decision);
       const status = outcomeStatus(decision);
       const error = decisionError(decision);
       await this.resolve(transaction, actor, messageId, { status, grant_id: grantId, error, keepPayload: status === "needs_review" }, "eventsub.review.retry", { status, grantId });
-      return { messageId, status, grantId, error };
+      return { result: { messageId, status, grantId, error }, newGrantId: newGrant(decision, grantId) };
     });
+    this.announce(retried.newGrantId);
+    return retried.result;
+  }
+
+  private announce(grantId: number | null): void {
+    if (grantId !== null && this.announcer) {
+      void this.announcer.announceGrant(grantId);
+    }
   }
 
   private grantFor(transaction: Transaction<Database>, decision: EventSubDecision): Promise<number | null> {
@@ -306,6 +320,10 @@ function tier(event: EventPayload): EventSubGrantInput["tier"] {
     throw new EventSubPayloadError(`Unknown subscription tier ${String(event.tier)}`);
   }
   return parsed.data;
+}
+
+function newGrant(decision: EventSubDecision, grantId: number | null): number | null {
+  return decision.kind === "grant" ? grantId : null;
 }
 
 function decisionError(decision: EventSubDecision): string | null {

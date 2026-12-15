@@ -170,13 +170,15 @@ const openApiSchemas = [
   {
     $id: "SubPickSettings",
     type: "object",
-    required: ["tier1Entries", "tier2Entries", "tier3Entries", "spinDurationSeconds", "overlayMessage"],
+    required: ["tier1Entries", "tier2Entries", "tier3Entries", "spinDurationSeconds", "overlayMessage", "chatAnnouncementsEnabled", "chatMessage"],
     properties: {
       tier1Entries: { type: "integer", minimum: 0, maximum: 100 },
       tier2Entries: { type: "integer", minimum: 0, maximum: 100 },
       tier3Entries: { type: "integer", minimum: 0, maximum: 100 },
       spinDurationSeconds: { type: "integer", minimum: 1, maximum: 120 },
-      overlayMessage: { type: "string", maxLength: 300 }
+      overlayMessage: { type: "string", maxLength: 300 },
+      chatAnnouncementsEnabled: { type: "boolean" },
+      chatMessage: { type: "string", maxLength: 400 }
     }
   },
   {
@@ -188,7 +190,14 @@ const openApiSchemas = [
       tier2Entries: { type: "integer", minimum: 0, maximum: 100 },
       tier3Entries: { type: "integer", minimum: 0, maximum: 100 },
       spinDurationSeconds: { type: "integer", minimum: 1, maximum: 120 },
-      overlayMessage: { type: "string", minLength: 1, maxLength: 300 }
+      overlayMessage: { type: "string", minLength: 1, maxLength: 300 },
+      chatAnnouncementsEnabled: { type: "boolean" },
+      chatMessage: {
+        type: "string",
+        minLength: 1,
+        maxLength: 400,
+        description: "Posted in Twitch chat when a viewer earns sub picks. Placeholders: {user}, {picks}, {s} (plural of picks), {total} (picks left to spend) and {url}."
+      }
     }
   },
   {
@@ -260,7 +269,23 @@ const openApiSchemas = [
   {
     $id: "SubGrant",
     type: "object",
-    required: ["id", "twitchUserId", "twitchLogin", "twitchDisplayName", "tier", "grantType", "giftCount", "entryCount", "source", "notes", "createdBy", "createdAt", "entries"],
+    required: [
+      "id",
+      "twitchUserId",
+      "twitchLogin",
+      "twitchDisplayName",
+      "tier",
+      "grantType",
+      "giftCount",
+      "entryCount",
+      "source",
+      "notes",
+      "createdBy",
+      "createdAt",
+      "chatAnnouncedAt",
+      "chatError",
+      "entries"
+    ],
     properties: {
       id: positiveId,
       twitchUserId: stringNullable,
@@ -274,6 +299,8 @@ const openApiSchemas = [
       notes: stringNullable,
       createdBy: stringNullable,
       createdAt: dateTime,
+      chatAnnouncedAt: dateTimeNullable,
+      chatError: stringNullable,
       entries: arrayOf("SubEntry")
     }
   },
@@ -1319,6 +1346,76 @@ export const eventSubAdminRouteSchemas = {
     operationId: "authorizeEventSub",
     security: adminSecurity,
     response: { 302: { type: "null", description: "Redirect to Twitch" }, ...unauthorizedForbidden, ...notFound }
+  })
+} as const;
+
+const chatStatus = {
+  type: "object",
+  required: ["enabled", "ready", "channelBotAuthorizedAt", "botUserId", "botLogin", "botAuthorizedAt", "botAuthorizedBy", "siteUrl"],
+  properties: {
+    enabled: { type: "boolean", description: "Whether chat announcements are switched on in the sub pick settings" },
+    ready: { type: "boolean", description: "True when the bot is connected and the channel has allowed it, so messages can be sent" },
+    channelBotAuthorizedAt: dateTimeNullable,
+    botUserId: stringNullable,
+    botLogin: stringNullable,
+    botAuthorizedAt: dateTimeNullable,
+    botAuthorizedBy: stringNullable,
+    siteUrl: { type: "string", description: "The address used for {url} in chat messages" }
+  }
+} as const;
+
+const chatAnnouncementResult = {
+  type: "object",
+  required: ["status", "message"],
+  properties: {
+    status: { type: "string", enum: ["sent", "skipped", "failed"] },
+    message: { type: "string", description: "The message posted, or why it wasn't" }
+  }
+} as const;
+
+export const chatAdminRouteSchemas = {
+  authorizeBot: route({
+    tags: ["Twitch Chat"],
+    summary: "Start connecting the chat bot account",
+    description: "Redirects an admin to Twitch to grant user:bot and user:write:chat. Complete it while signed in to Twitch as the bot account.",
+    operationId: "authorizeChatBot",
+    security: adminSecurity,
+    response: { 302: { type: "null", description: "Redirect to Twitch" }, ...unauthorizedForbidden, ...notFound }
+  }),
+  botLoginLink: route({
+    tags: ["Twitch Chat"],
+    summary: "Create a one-time link for connecting the chat bot account",
+    description:
+      "Returns a Twitch login link to open in a private window, so you can sign in as the bot account without logging out of Twitch. It works once and expires after 10 minutes; creating a new link cancels the previous one.",
+    operationId: "createChatBotLoginLink",
+    security: adminSecurity,
+    response: {
+      200: { type: "object", required: ["url", "expiresAt"], properties: { url: { type: "string" }, expiresAt: dateTime } },
+      ...unauthorizedForbidden,
+      ...notFound
+    }
+  }),
+  status: route({
+    tags: ["Twitch Chat"],
+    summary: "Get the chat announcement connection status",
+    operationId: "getChatStatus",
+    security: adminSecurity,
+    response: { 200: chatStatus, ...unauthorizedForbidden, ...serverError }
+  }),
+  test: route({
+    tags: ["Twitch Chat"],
+    summary: "Send a test chat announcement",
+    operationId: "sendTestChatAnnouncement",
+    security: adminSecurity,
+    response: { 200: chatAnnouncementResult, ...unauthorizedForbidden, ...conflict, 502: ref("ErrorResponse"), ...serverError }
+  }),
+  announceGrant: route({
+    tags: ["Twitch Chat"],
+    summary: "Retry a failed chat announcement for a grant",
+    operationId: "retryGrantChatAnnouncement",
+    security: adminSecurity,
+    params: { type: "object", required: ["grantId"], properties: { grantId: { type: "integer", minimum: 1 } } },
+    response: { 200: chatAnnouncementResult, ...unauthorizedForbidden, ...notFound, ...conflict, ...serverError }
   })
 } as const;
 

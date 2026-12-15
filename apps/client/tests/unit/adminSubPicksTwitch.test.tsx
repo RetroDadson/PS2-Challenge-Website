@@ -38,7 +38,7 @@ function subscription(type: string, statusValue = "enabled", healthy = true, cal
 
 describe("Twitch connection tab", () => {
   it("maps every authorisation result to a message", () => {
-    expect(authorisationMessage("authorised", "retrodadson")).toEqual({ kind: "success", message: "Subscription access authorised. Now create the subscriptions." });
+    expect(authorisationMessage("authorised", "retrodadson")).toEqual({ kind: "success", message: "Subscription and chat bot access authorised. Now create the subscriptions." });
     expect(authorisationMessage("wrong-account", "retrodadson")?.message).toBe("That Twitch account isn't retrodadson. Log in to Twitch as retrodadson and try again.");
     expect(authorisationMessage("missing-scope", "retrodadson")?.kind).toBe("error");
     expect(authorisationMessage("forbidden", "retrodadson")?.message).toMatch(/Only admins/);
@@ -60,9 +60,9 @@ describe("Twitch connection tab", () => {
       "GET /api/admin/eventsub/status": status(),
       "POST /api/admin/eventsub/subscriptions": { created: ["channel.subscribe", "channel.subscription.message", "channel.subscription.gift"], removed: 0, errors: [], status: synced }
     });
-    render(<TwitchTab review={emptyReview} authorisationResult="authorised" />);
+    render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult="authorised" />);
 
-    expect(await screen.findByText("Subscription access authorised. Now create the subscriptions.")).toBeInTheDocument();
+    expect(await screen.findByText("Subscription and chat bot access authorised. Now create the subscriptions.")).toBeInTheDocument();
     expect(screen.getByText("retrodadson (Twitch ID 500)")).toBeInTheDocument();
     expect(screen.getByText(callback)).toBeInTheDocument();
     expect(screen.getByText("Not yet")).toBeInTheDocument();
@@ -84,20 +84,20 @@ describe("Twitch connection tab", () => {
       "GET /api/admin/eventsub/status": authorised,
       "POST /api/admin/eventsub/subscriptions": { created: ["channel.subscribe"], removed: 1, errors: [], status: authorised }
     });
-    const { unmount } = render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    const { unmount } = render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     expect(await screen.findByText(/by StreamAdmin/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create or Repair Subscriptions" }));
     expect(await screen.findByText(/Created 1, replaced 1 that had stopped\./)).toBeInTheDocument();
     unmount();
 
     mockFetch({ "GET /api/admin/eventsub/status": authorised, "POST /api/admin/eventsub/subscriptions": { created: [], removed: 2, errors: [], status: authorised } });
-    const second = render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    const second = render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Create or Repair Subscriptions" }));
     expect(await screen.findByText(/^Replaced 2 that had stopped\./)).toBeInTheDocument();
     second.unmount();
 
     mockFetch({ "GET /api/admin/eventsub/status": authorised, "POST /api/admin/eventsub/subscriptions": { created: [], removed: 0, errors: [], status: authorised } });
-    const third = render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    const third = render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Create or Repair Subscriptions" }));
     expect(await screen.findByText("All three subscriptions are already in place.")).toBeInTheDocument();
     third.unmount();
@@ -106,13 +106,13 @@ describe("Twitch connection tab", () => {
       "GET /api/admin/eventsub/status": authorised,
       "POST /api/admin/eventsub/subscriptions": { created: [], removed: 0, errors: ["channel.subscribe: the channel hasn't authorised subscription access yet"], status: authorised }
     });
-    const fourth = render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    const fourth = render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Create or Repair Subscriptions" }));
     expect(await screen.findByText("channel.subscribe: the channel hasn't authorised subscription access yet")).toBeInTheDocument();
     fourth.unmount();
 
     mockFetch({ "GET /api/admin/eventsub/status": authorised, "POST /api/admin/eventsub/subscriptions": [502, { message: "Twitch API request failed: 500" }] });
-    render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Create or Repair Subscriptions" }));
     expect(await screen.findByText("Twitch API request failed: 500")).toBeInTheDocument();
   });
@@ -129,7 +129,7 @@ describe("Twitch connection tab", () => {
         subscriptions: [subscription("channel.subscribe", "notification_failures_exceeded", false, "https://old.example/api/eventsub/webhook"), subscription("channel.subscription.gift", "some_new_state", false, null)]
       })
     });
-    render(<TwitchTab review={emptyReview} authorisationResult="wrong-account" />);
+    render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult="wrong-account" />);
 
     expect(await screen.findByText(/That Twitch account isn't retrodadson/)).toBeInTheDocument();
     const alerts = screen.getAllByRole("alert");
@@ -145,13 +145,13 @@ describe("Twitch connection tab", () => {
 
   it("hides the revoked warning once access has been authorised again, and shows load errors", async () => {
     mockFetch({ "GET /api/admin/eventsub/status": status({ authorizedAt: "2026-11-06T12:00:00.000Z", revokedAt: "2026-11-05T12:00:00.000Z", revokedReason: "user_removed" }) });
-    const { unmount } = render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    const { unmount } = render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     expect(await screen.findByText("Twitch Connection")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     unmount();
 
     mockFetch({ "GET /api/admin/eventsub/status": [500, { message: "Status failed" }] });
-    render(<TwitchTab review={emptyReview} authorisationResult={null} />);
+    render(<TwitchTab review={emptyReview} chatBotResult={null} authorisationResult={null} />);
     expect(await screen.findByText("Status failed")).toBeInTheDocument();
   });
 
