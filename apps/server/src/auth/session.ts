@@ -21,7 +21,7 @@ export type OAuthState = {
   returnUrl?: string;
   redirectUri?: string;
   nonce: string;
-  purpose?: "eventsub-authorize";
+  purpose?: "eventsub-authorize" | "chat-bot-authorize" | "chat-bot-link";
   adminTwitchId?: string;
 };
 

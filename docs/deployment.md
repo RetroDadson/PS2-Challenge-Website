@@ -57,10 +57,24 @@ Every message is checked with Twitch's HMAC-SHA256 signature, using a webhook se
 
 One-off setup, from Admin, Sub Picks, Twitch:
 
-1. In the same browser, log in to Twitch as the channel account, then click "Authorise Subscriptions" and accept the `channel:read:subscriptions` permission. This uses the existing `/api/auth/callback` redirect, so no new Twitch redirect URL is needed, and it doesn't change your site login.
+1. In the same browser, log in to Twitch as the channel account, then click "Authorise Subscriptions" and accept the `channel:read:subscriptions` and `channel:bot` permissions. This uses the existing `/api/auth/callback` redirect, so no new Twitch redirect URL is needed, and it doesn't change your site login.
 2. Click "Create or Repair Subscriptions". The three subscriptions should show as Active within a few seconds.
 
 If Twitch revokes access (for example after a password change), the Twitch tab shows a warning; repeat both steps. If you rotate the Twitch client secret, the Twitch tab warns that the subscriptions use the old one; click "Create or Repair Subscriptions" to replace them. Moving to a new host also needs step 2, which replaces subscriptions pointing at the old webhook.
+
+### Chat Announcements
+
+When a viewer earns sub picks from a Twitch event, or an admin gives them an anonymous gift from the review queue, a bot account posts a message in the channel's chat, including how many picks they still have to spend. It posts even when the stream is offline. Picks added by hand in admin aren't announced, and neither is the second event Twitch sends for the same renewal.
+
+The site posts with its own app token through Twitch's chat API, so it never stores a Twitch login token. Twitch allows this because the bot account has granted `user:bot` and `user:write:chat`, and the channel has granted `channel:bot` (step 1 above).
+
+One-off setup, from Admin, Sub Picks, Twitch, under Chat Announcements:
+
+1. Click "Copy Bot Login Link", open the link in a private window, log in to Twitch as the bot account and accept the permissions. The link works once and expires after 10 minutes; making a new one cancels the old one. If this browser is already logged in to Twitch as the bot, "Connect Chat Bot" does the same without a private window. Links in messages use the address you're on when you do this, so do it on the live site.
+2. Click "Send Test Message" to check it appears in chat.
+3. On the Settings tab, tick "Announce new sub picks in Twitch chat", edit the message if you like, and save.
+
+If an announcement fails (for example because Twitch dropped it in slow mode), the grant on the Entries tab shows why, with a "Retry Chat" button. If the bot account disconnects the app on Twitch, repeat step 1; if the channel does, repeat "Authorise Subscriptions".
 
 ## Sub Pick Draws
 

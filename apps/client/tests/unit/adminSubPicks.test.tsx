@@ -9,7 +9,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const settings: SubPickSettingsDto = { tier1Entries: 1, tier2Entries: 2, tier3Entries: 5, spinDurationSeconds: 10, overlayMessage: "Sub to add a game." };
+const settings: SubPickSettingsDto = {
+  tier1Entries: 1,
+  tier2Entries: 2,
+  tier3Entries: 5,
+  spinDurationSeconds: 10,
+  overlayMessage: "Sub to add a game.",
+  chatAnnouncementsEnabled: false,
+  chatMessage: "Thanks {user}! You've earned {picks} sub pick{s} and have {total} to spend. Choose your games at {url}"
+};
 const games = [
   { id: 1, title: "Amplitude", imageUrl: null },
   { id: 3, title: "Frequency", imageUrl: null }
@@ -193,6 +201,35 @@ describe("AdminSubPicks", () => {
     expect(screen.getByRole("article", { name: "Grant 2 for OtherViewer" })).toHaveTextContent(/From Twitch.*Hype train/);
   });
 
+  it("shows chat announcement results on grants and retries failed ones", async () => {
+    let attempts = 0;
+    const calls = mockFetch({
+      "GET /api/admin/sub-picks/settings": settings,
+      "GET /api/admin/sub-picks/grants": [
+        grant({ id: 1, source: "eventsub", chatError: "The chat bot isn't connected" }),
+        grant({ id: 2, source: "eventsub", chatAnnouncedAt: "2026-11-07T12:01:00.000Z" })
+      ],
+      "GET /api/sub-picks/eligible-games": games,
+      "GET /api/sub-picks/summary": summary,
+      "POST /api/admin/sub-picks/grants/1/announce": () =>
+        ++attempts === 1 ? { status: "failed", message: "Twitch dropped the message: slow mode" } : { status: "sent", message: "Thanks ViewerOne!" }
+    });
+    render(<AdminSubPicks />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "ViewerOne" }));
+    const failed = screen.getByRole("article", { name: "Grant 1 for ViewerOne" });
+    expect(failed).toHaveTextContent("Chat announcement failed: The chat bot isn't connected");
+    expect(screen.getByRole("article", { name: "Grant 2 for ViewerOne" })).toHaveTextContent("Announced in chat");
+    expect(within(screen.getByRole("article", { name: "Grant 2 for ViewerOne" })).queryByRole("button", { name: /Retry chat/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry chat announcement for grant 1" }));
+    expect(await within(failed).findByRole("alert")).toHaveTextContent("Chat announcement failed again: Twitch dropped the message: slow mode");
+
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry chat announcement for grant 1" }));
+    await waitFor(() => expect(within(failed).queryByRole("alert")).not.toBeInTheDocument());
+    expect(calls.filter((call) => call.key === "POST /api/admin/sub-picks/grants/1/announce")).toHaveLength(2);
+  });
+
   it("does nothing when a removal is not confirmed and shows entry errors", async () => {
     const calls = mockFetch({
       "GET /api/admin/sub-picks/settings": settings,
@@ -237,11 +274,25 @@ describe("AdminSubPicks", () => {
     fireEvent.change(screen.getByLabelText("Tier 3 entries"), { target: { value: "6" } });
     fireEvent.change(screen.getByLabelText("Wheel spin seconds"), { target: { value: "12" } });
     fireEvent.change(screen.getByLabelText("Overlay message"), { target: { value: "Sub for a spin!" } });
+    expect(screen.getByLabelText("Chat message preview")).toHaveTextContent(
+      `Thanks ViewerName! You've earned 2 sub picks and have 3 to spend. Choose your games at ${globalThis.location.origin}/sub-picks/mine`
+    );
+    fireEvent.click(screen.getByLabelText("Announce new sub picks in Twitch chat"));
+    fireEvent.change(screen.getByLabelText("Chat message"), { target: { value: "{user} got {picks} pick{s}, {total} left" } });
+    expect(screen.getByLabelText("Chat message preview")).toHaveTextContent("ViewerName got 2 picks, 3 left");
     fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
     expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
     expect(calls).toContainEqual({
       key: "PUT /api/admin/sub-picks/settings",
-      body: { tier1Entries: 1, tier2Entries: 2, tier3Entries: 6, spinDurationSeconds: 12, overlayMessage: "Sub for a spin!" }
+      body: {
+        tier1Entries: 1,
+        tier2Entries: 2,
+        tier3Entries: 6,
+        spinDurationSeconds: 12,
+        overlayMessage: "Sub for a spin!",
+        chatAnnouncementsEnabled: true,
+        chatMessage: "{user} got {picks} pick{s}, {total} left"
+      }
     });
 
     fireEvent.click(screen.getByRole("tab", { name: "Audit Log" }));
@@ -308,6 +359,8 @@ function grant(overrides: Partial<SubGrantDto> = {}): SubGrantDto {
     notes: null,
     createdBy: "StreamAdmin",
     createdAt: "2026-11-07T12:00:00.000Z",
+    chatAnnouncedAt: null,
+    chatError: null,
     entries: [],
     ...overrides
   };

@@ -63,6 +63,14 @@ export interface Database {
     revoked_at: NullableTimestamp;
     revoked_reason: string | null;
     secret_fingerprint: string | null;
+    channel_bot_authorized_at: NullableTimestamp;
+    bot_user_id: string | null;
+    bot_login: string | null;
+    bot_site_url: string | null;
+    bot_authorized_at: NullableTimestamp;
+    bot_authorized_by_user_id: number | null;
+    bot_link_hash: string | null;
+    bot_link_expires_at: NullableTimestamp;
   };
   excluded_games: {
     exclusion_id: Generated<number>;
@@ -210,6 +218,8 @@ export interface Database {
     created_by_user_id: number | null;
     created_at: Timestamp;
     updated_at: Timestamp;
+    chat_announced_at: NullableTimestamp;
+    chat_error: string | null;
   };
   sub_pick_audit: {
     audit_id: Generated<number>;
@@ -228,6 +238,8 @@ export interface Database {
     tier3_entries: number;
     spin_duration_seconds: number;
     overlay_message: string;
+    chat_announcements_enabled: Generated<boolean>;
+    chat_message: Generated<string>;
     updated_by_user_id: number | null;
     updated_at: Timestamp;
   };

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import { requireAdmin } from "../auth/guards.js";
-import { authRouteSchemas, eventSubAdminRouteSchemas, registerOpenApiSchemas } from "../openapi/schemas.js";
+import { authRouteSchemas, chatAdminRouteSchemas, eventSubAdminRouteSchemas, registerOpenApiSchemas } from "../openapi/schemas.js";
 import type { UserRepository } from "../repositories/userRepository.js";
 import {
   clearAuthCookie,
@@ -24,17 +24,44 @@ type TwitchTokenResponse = {
 
 type TwitchTokenValidation = {
   user_id?: string;
+  login?: string;
   scopes?: string[];
 };
 
+type AuthorizationActor = { id: number; username: string };
+
 export type EventSubAuthorization = {
   broadcasterUserId(): Promise<string | null>;
-  recordAuthorization(broadcasterUserId: string, actor: { id: number; username: string }): Promise<void>;
+  recordAuthorization(broadcasterUserId: string, actor: AuthorizationActor, channelBot: boolean): Promise<void>;
+};
+
+export type ChatBotAuthorization = {
+  recordBotAuthorization(bot: { userId: string; login: string; siteUrl: string }, actor: AuthorizationActor): Promise<void>;
+  storeBotLoginLink(nonce: string, expiresAt: Date, actor: AuthorizationActor): Promise<void>;
+  consumeBotLoginLink(nonce: string): Promise<boolean>;
 };
 
 export type EventSubAuthorizationResult = "authorised" | "wrong-account" | "missing-scope" | "forbidden" | "failed";
+export type ChatBotAuthorizationResult = "connected" | "missing-scope" | "forbidden" | "failed" | "expired";
+
+type ChatBotCompletion = { result: ChatBotAuthorizationResult; botLogin?: string };
 
 const eventSubScope = "channel:read:subscriptions";
+const channelBotScope = "channel:bot";
+const chatBotScopes = ["user:bot", "user:write:chat"];
+
+type AdminOAuthPurpose = "eventsub-authorize" | "chat-bot-authorize";
+
+export const botLoginLinkTtlMs = 10 * 60 * 1000;
+
+type AdminOAuthCompletion = {
+  request: FastifyRequest;
+  code: string;
+  redirectUri: string;
+  adminTwitchId: string | undefined;
+  userRepository: UserRepository;
+  config: AppConfig;
+};
 
 type TwitchUserResponse = {
   data?: Array<{
@@ -49,29 +76,47 @@ export function registerAuthRoutes(
   app: FastifyInstance,
   userRepository: UserRepository,
   config: AppConfig,
-  eventSubAuthorization?: EventSubAuthorization
+  eventSubAuthorization?: EventSubAuthorization,
+  chatBotAuthorization?: ChatBotAuthorization
 ) {
   registerOpenApiSchemas(app);
+
+  const startAdminAuthorization = async (request: FastifyRequest, reply: FastifyReply, purpose: AdminOAuthPurpose, scope: string) => {
+    const admin = await requireAdmin(request, reply, userRepository, config);
+    if (!admin) return;
+    const redirectUri = callbackUriForRequest(request, config);
+    const nonce = crypto.randomBytes(16).toString("hex");
+    const state = createOAuthState({ redirectUri, nonce, purpose, adminTwitchId: admin.twitchId }, config.cookieSecret);
+    setOAuthStateCookie(reply, nonce);
+    return reply.redirect(twitchAuthorizeUrl(config, redirectUri, scope, state));
+  };
 
   app.get("/api/admin/eventsub/authorize", { schema: eventSubAdminRouteSchemas.authorize }, async (request, reply) => {
     if (!eventSubAuthorization) {
       return reply.status(404).send({ message: "Twitch EventSub is not available" });
     }
+    return startAdminAuthorization(request, reply, "eventsub-authorize", `${eventSubScope} ${channelBotScope}`);
+  });
+
+  app.get("/api/admin/chat/authorize-bot", { schema: chatAdminRouteSchemas.authorizeBot }, async (request, reply) => {
+    if (!chatBotAuthorization) {
+      return reply.status(404).send({ message: "Twitch chat is not available" });
+    }
+    return startAdminAuthorization(request, reply, "chat-bot-authorize", chatBotScopes.join(" "));
+  });
+
+  app.post("/api/admin/chat/bot-login-link", { schema: chatAdminRouteSchemas.botLoginLink }, async (request, reply) => {
+    if (!chatBotAuthorization) {
+      return reply.status(404).send({ message: "Twitch chat is not available" });
+    }
     const admin = await requireAdmin(request, reply, userRepository, config);
     if (!admin) return;
     const redirectUri = callbackUriForRequest(request, config);
-    const nonce = crypto.randomBytes(16).toString("hex");
-    const state = createOAuthState({ redirectUri, nonce, purpose: "eventsub-authorize", adminTwitchId: admin.twitchId }, config.cookieSecret);
-    setOAuthStateCookie(reply, nonce);
-    const params = new URLSearchParams({
-      client_id: config.twitchClientId,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      scope: eventSubScope,
-      force_verify: "true",
-      state
-    });
-    return reply.redirect(`https://id.twitch.tv/oauth2/authorize?${params.toString()}`);
+    const nonce = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + botLoginLinkTtlMs);
+    await chatBotAuthorization.storeBotLoginLink(nonce, expiresAt, { id: admin.id, username: admin.username });
+    const state = createOAuthState({ redirectUri, nonce, purpose: "chat-bot-link", adminTwitchId: admin.twitchId }, config.cookieSecret);
+    return { url: twitchAuthorizeUrl(config, redirectUri, chatBotScopes.join(" "), state), expiresAt: expiresAt.toISOString() };
   });
 
   app.get("/api/auth/login", { schema: authRouteSchemas.login }, async (request, reply) => {
@@ -99,6 +144,11 @@ export function registerAuthRoutes(
     const state = readOAuthState(query.state, config.cookieSecret);
     const expectedNonce = request.cookies[oauthStateCookieName];
     clearOAuthStateCookie(reply);
+    if (state?.purpose === "chat-bot-link" && state.redirectUri) {
+      const linkCompletion = { request, code: query.code, redirectUri: state.redirectUri, adminTwitchId: state.adminTwitchId, userRepository, config };
+      const completed = await completeChatBotAuthorization(linkCompletion, chatBotAuthorization, state.nonce);
+      return reply.redirect(`/chat-bot-connected?${new URLSearchParams({ result: completed.result, ...(completed.botLogin ? { bot: completed.botLogin } : {}) }).toString()}`);
+    }
     if (!state || !expectedNonce || state.nonce !== expectedNonce) {
       request.log.warn("Rejected OAuth callback with a missing or mismatched state");
       return reply.redirect("/");
@@ -106,9 +156,14 @@ export function registerAuthRoutes(
 
     const returnUrl = state.returnUrl;
     const redirectUri = state.redirectUri ?? callbackUriForRequest(request, config);
+    const completion: AdminOAuthCompletion = { request, code: query.code, redirectUri, adminTwitchId: state.adminTwitchId, userRepository, config };
     if (state.purpose === "eventsub-authorize") {
-      const result = await completeEventSubAuthorization(request, query.code, redirectUri, state.adminTwitchId, userRepository, config, eventSubAuthorization);
+      const result = await completeEventSubAuthorization(completion, eventSubAuthorization);
       return reply.redirect(`/admin/sub-picks?tab=twitch&eventsub=${result}`);
+    }
+    if (state.purpose === "chat-bot-authorize") {
+      const { result } = await completeChatBotAuthorization(completion, chatBotAuthorization);
+      return reply.redirect(`/admin/sub-picks?tab=twitch&chatbot=${result}`);
     }
     const token = await exchangeCodeForToken(query.code, config, redirectUri);
     const twitchUser = await fetchTwitchUser(token.access_token, config);
@@ -173,17 +228,12 @@ export function registerAuthRoutes(
 }
 
 async function completeEventSubAuthorization(
-  request: FastifyRequest,
-  code: string,
-  redirectUri: string,
-  adminTwitchId: string | undefined,
-  userRepository: UserRepository,
-  config: AppConfig,
+  { request, code, redirectUri, adminTwitchId, userRepository, config }: AdminOAuthCompletion,
   eventSubAuthorization: EventSubAuthorization | undefined
 ): Promise<EventSubAuthorizationResult> {
   try {
-    const admin = adminTwitchId ? await userRepository.getByTwitchId(adminTwitchId) : null;
-    if (!eventSubAuthorization || admin?.roleName !== "Admin") {
+    const admin = await currentAdmin(adminTwitchId, userRepository);
+    if (!eventSubAuthorization || !admin) {
       return "forbidden";
     }
     const token = await exchangeCodeForToken(code, config, redirectUri);
@@ -195,13 +245,50 @@ async function completeEventSubAuthorization(
     if (!validation.scopes?.includes(eventSubScope)) {
       return "missing-scope";
     }
-    await eventSubAuthorization.recordAuthorization(broadcasterUserId, { id: admin.id, username: admin.twitchUsername });
-    request.log.info({ adminId: admin.id, broadcasterUserId }, "Twitch EventSub subscription access authorised");
+    const channelBot = validation.scopes.includes(channelBotScope);
+    await eventSubAuthorization.recordAuthorization(broadcasterUserId, { id: admin.id, username: admin.twitchUsername }, channelBot);
+    request.log.info({ adminId: admin.id, broadcasterUserId, channelBot }, "Twitch EventSub subscription access authorised");
     return "authorised";
   } catch (error) {
     request.log.error({ err: error }, "Twitch EventSub authorisation failed");
     return "failed";
   }
+}
+
+async function completeChatBotAuthorization(
+  { request, code, redirectUri, adminTwitchId, userRepository, config }: AdminOAuthCompletion,
+  chatBotAuthorization: ChatBotAuthorization | undefined,
+  linkNonce?: string
+): Promise<ChatBotCompletion> {
+  try {
+    if (!chatBotAuthorization) {
+      return { result: "forbidden" };
+    }
+    if (linkNonce !== undefined && !(await chatBotAuthorization.consumeBotLoginLink(linkNonce))) {
+      return { result: "expired" };
+    }
+    const admin = await currentAdmin(adminTwitchId, userRepository);
+    if (!admin) {
+      return { result: "forbidden" };
+    }
+    const token = await exchangeCodeForToken(code, config, redirectUri);
+    const validation = await validateToken(token.access_token);
+    if (!validation.user_id || !validation.login || !chatBotScopes.every((scope) => validation.scopes?.includes(scope))) {
+      return { result: "missing-scope" };
+    }
+    const siteUrl = requestOrigin(request, config.publicBaseUrl);
+    await chatBotAuthorization.recordBotAuthorization({ userId: validation.user_id, login: validation.login, siteUrl }, { id: admin.id, username: admin.twitchUsername });
+    request.log.info({ adminId: admin.id, botUserId: validation.user_id }, "Twitch chat bot connected");
+    return { result: "connected", botLogin: validation.login };
+  } catch (error) {
+    request.log.error({ err: error }, "Twitch chat bot authorisation failed");
+    return { result: "failed" };
+  }
+}
+
+async function currentAdmin(adminTwitchId: string | undefined, userRepository: UserRepository) {
+  const admin = adminTwitchId ? await userRepository.getByTwitchId(adminTwitchId) : null;
+  return admin?.roleName === "Admin" ? admin : null;
 }
 
 async function validateToken(accessToken: string): Promise<TwitchTokenValidation> {
@@ -210,6 +297,18 @@ async function validateToken(accessToken: string): Promise<TwitchTokenValidation
     throw new Error(`Twitch token validation failed: ${response.status}`);
   }
   return (await response.json()) as TwitchTokenValidation;
+}
+
+function twitchAuthorizeUrl(config: AppConfig, redirectUri: string, scope: string, state: string): string {
+  const params = new URLSearchParams({
+    client_id: config.twitchClientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope,
+    force_verify: "true",
+    state
+  });
+  return `https://id.twitch.tv/oauth2/authorize?${params.toString()}`;
 }
 
 function callbackUriForRequest(request: FastifyRequest, config: AppConfig): string {

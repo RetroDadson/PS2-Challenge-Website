@@ -1,4 +1,5 @@
 import {
+  renderChatMessage,
   subGrantEntryCount,
   subGrantTypes,
   subTiers,
@@ -19,6 +20,7 @@ import {
   ChevronRight,
   ClipboardList,
   Dices,
+  MessageSquare,
   RefreshCw,
   Search,
   Settings,
@@ -34,7 +36,7 @@ import { useWheel } from "../components/Wheel.js";
 import { TwitchTab } from "./AdminSubPicksTwitch.js";
 import { WheelTab } from "./AdminSubPicksWheel.js";
 import { Empty, ErrorMessage, Loading } from "../components/Status.js";
-import { useAsync } from "../hooks.js";
+import { useAsync, useRealtime } from "../hooks.js";
 import { entryStatusClass, entryStatusLabel, grantTypeLabels, tierLabels } from "../subPickLabels.js";
 
 type Tab = "entries" | "wheel" | "twitch" | "settings" | "audit";
@@ -114,6 +116,7 @@ export function AdminSubPicks() {
         {tab === "settings" ? <SettingsTab settings={settings.data} onSaved={(next) => settings.setData(next)} /> : null}
         {tab === "twitch" ? <TwitchTab
             authorisationResult={params.get("eventsub")}
+            chatBotResult={params.get("chatbot")}
             review={{ items: review.data ?? [], loading: review.loading, error: review.error, reload: () => review.reload() }}
           /> : null}
         {tab === "audit" ? <AuditTab /> : null}
@@ -139,6 +142,7 @@ function EntriesTab({ settings }: Readonly<{ settings: SubPickSettingsDto }>) {
   const reload = async () => {
     await Promise.all([grants.reload(), games.reload(), summary.reload()]);
   };
+  useRealtime("/subPicksHub", () => void Promise.all([grants.reload(), summary.reload()]));
 
   return (
     <>
@@ -327,6 +331,12 @@ function GrantRow({ grant, name, onChanged }: Readonly<{ grant: SubGrantDto; nam
     await run(() => api.deleteSubGrant(grant.id));
   };
 
+  const retryChat = () =>
+    run(async () => {
+      const result = await api.retryGrantChatAnnouncement(grant.id);
+      if (result.status === "failed") throw new Error(`Chat announcement failed again: ${result.message}`);
+    });
+
   return (
     <article className="sub-grant" aria-label={`Grant ${grant.id} for ${name}`}>
       <header className="sub-grant-header">
@@ -337,9 +347,16 @@ function GrantRow({ grant, name, onChanged }: Readonly<{ grant: SubGrantDto; nam
           <small className="muted">
             {grant.source === "manual" ? `Added by ${grant.createdBy ?? "an admin"}` : "From Twitch"} on {new Date(grant.createdAt).toLocaleString()}
             {grant.notes ? ` · ${grant.notes}` : ""}
+            {grant.chatAnnouncedAt ? " · Announced in chat" : ""}
           </small>
+          {grant.chatError ? <small className="sub-grant-chat-error">Chat announcement failed: {grant.chatError}</small> : null}
         </div>
         <div className="actions">
+          {grant.chatError ? (
+            <button type="button" className="secondary" disabled={busy} onClick={() => void retryChat()} aria-label={`Retry chat announcement for grant ${grant.id}`}>
+              Retry Chat
+            </button>
+          ) : null}
           <button type="button" className="secondary" disabled={busy} onClick={() => setEditing((value) => !value)} aria-label={`Edit grant ${grant.id}`}>Edit</button>
           <button type="button" className="danger" disabled={busy} onClick={() => void remove()} aria-label={`Remove grant ${grant.id}`}>Remove</button>
         </div>
@@ -496,6 +513,10 @@ function GrantEditor({ grant, busy, onSave }: Readonly<{ grant: SubGrantDto; bus
   );
 }
 
+function chatPreview(template: string): string {
+  return renderChatMessage(template, { user: "ViewerName", picks: 2, total: 3, url: `${globalThis.location.origin}/sub-picks/mine` });
+}
+
 function SettingsTab({ settings, onSaved }: Readonly<{ settings: SubPickSettingsDto; onSaved: (settings: SubPickSettingsDto) => void }>) {
   const [draft, setDraft] = useState(settings);
   const [busy, setBusy] = useState(false);
@@ -535,6 +556,25 @@ function SettingsTab({ settings, onSaved }: Readonly<{ settings: SubPickSettings
         <p className="wide muted">
           The overlay link and its timing options are on the <a href="/admin">Admin page</a> under Stream Overlays.
         </p>
+        <label className="wide checkbox">
+          <input
+            type="checkbox"
+            checked={draft.chatAnnouncementsEnabled}
+            onChange={(event) => setDraft({ ...draft, chatAnnouncementsEnabled: event.target.checked })}
+          />
+          <span>Announce new sub picks in Twitch chat</span>
+        </label>
+        <label className="wide">
+          <span>Chat message</span>
+          <textarea rows={3} maxLength={400} value={draft.chatMessage} onChange={(event) => setDraft({ ...draft, chatMessage: event.target.value })} />
+        </label>
+        <div className="wide muted sub-chat-preview">
+          <p>
+            Use <code>{"{user}"}</code>, <code>{"{picks}"}</code>, <code>{"{s}"}</code> (adds an s when there's more than one pick),{" "}
+            <code>{"{total}"}</code> (picks they still have to spend) and <code>{"{url}"}</code>. Set up the chat bot on the Twitch tab.
+          </p>
+          <p><MessageSquare aria-hidden /> <output aria-label="Chat message preview">{chatPreview(draft.chatMessage)}</output></p>
+        </div>
         <div className="wide actions">
           <button type="submit" disabled={busy}>Save Settings</button>
         </div>

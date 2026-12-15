@@ -2,6 +2,7 @@ import type { EventSubReviewItemDto, EventSubStatusDto, EventSubSubscriptionDto 
 import { AlertTriangle, Radio, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api.js";
+import { ChatAnnouncementsPanel } from "../components/ChatAnnouncementsPanel.js";
 import { EventSubReviewQueue } from "../components/EventSubReviewQueue.js";
 import { ErrorMessage, Loading } from "../components/Status.js";
 import { useAsync } from "../hooks.js";
@@ -26,7 +27,7 @@ const statusLabels: Record<string, string> = {
 export function authorisationMessage(result: string | null, channel: string): StatusMessage | null {
   switch (result) {
     case "authorised":
-      return { kind: "success", message: "Subscription access authorised. Now create the subscriptions." };
+      return { kind: "success", message: "Subscription and chat bot access authorised. Now create the subscriptions." };
     case "wrong-account":
       return { kind: "error", message: `That Twitch account isn't ${channel}. Log in to Twitch as ${channel} and try again.` };
     case "missing-scope":
@@ -42,7 +43,11 @@ export function authorisationMessage(result: string | null, channel: string): St
 
 export type ReviewQueueState = { items: EventSubReviewItemDto[]; loading: boolean; error: string | null; reload: () => Promise<void> };
 
-export function TwitchTab({ authorisationResult, review }: Readonly<{ authorisationResult: string | null; review: ReviewQueueState }>) {
+export function TwitchTab({
+  authorisationResult,
+  chatBotResult,
+  review
+}: Readonly<{ authorisationResult: string | null; chatBotResult: string | null; review: ReviewQueueState }>) {
   const status = useAsync(() => api.eventSubStatus(), []);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<StatusMessage | null>(null);
@@ -97,7 +102,7 @@ export function TwitchTab({ authorisationResult, review }: Readonly<{ authorisat
         <ol className="sub-twitch-steps">
           <li>
             <a className="button-link" href="/api/admin/eventsub/authorize">Authorise Subscriptions</a>
-            <span className="muted">Log in to Twitch as {data.channelLogin} in this browser first. Your site login won't change.</span>
+            <span className="muted">Log in to Twitch as {data.channelLogin} in this browser first. This also lets the chat bot post. Your site login won't change.</span>
           </li>
           <li>
             <button type="button" disabled={syncing || !data.secretConfigured} onClick={() => void sync()}>
@@ -121,6 +126,7 @@ export function TwitchTab({ authorisationResult, review }: Readonly<{ authorisat
           </table>
         </div>
       </section>
+      <ChatAnnouncementsPanel chatBotResult={chatBotResult} channelLogin={data.channelLogin} />
       <EventSubReviewQueue items={review.items} loading={review.loading} error={review.error} onChanged={review.reload} />
     </>
   );

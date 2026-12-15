@@ -18,6 +18,7 @@ import { SubPicksHistory } from "./pages/SubPicksHistory.js";
 import { UserPage } from "./pages/User.js";
 import { Votes } from "./pages/Votes.js";
 import { ChallengeRunners } from "./pages/ChallengeRunners.js";
+import { ChatBotConnected } from "./pages/ChatBotConnected.js";
 import "./styles/app.css";
 
 const router = createBrowserRouter([
@@ -36,6 +37,7 @@ const router = createBrowserRouter([
       { path: "/login", element: <DocumentTitle title="Login - Dadson's PS2 Challenge"><Login /></DocumentTitle> },
       { path: "/user", element: <DocumentTitle title="User Profile - Dadson's PS2 Challenge"><UserPage /></DocumentTitle> },
       { path: "/admin", element: <DocumentTitle title="Admin Panel - Dadson's PS2 Challenge"><Admin /></DocumentTitle> },
+      { path: "/chat-bot-connected", element: <DocumentTitle title="Chat Bot - Dadson's PS2 Challenge"><ChatBotConnected /></DocumentTitle> },
       { path: "/admin/sub-picks", element: <DocumentTitle title="Sub Picks Admin - Dadson's PS2 Challenge"><AdminSubPicks /></DocumentTitle> },
       { path: "*", element: <DocumentTitle title="Not found"><NotFound /></DocumentTitle> }
     ]

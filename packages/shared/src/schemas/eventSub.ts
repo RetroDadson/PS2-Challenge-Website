@@ -31,6 +31,24 @@ export const eventSubSyncResultSchema = z.object({
   status: eventSubStatusSchema
 });
 
+export const chatStatusSchema = z.object({
+  enabled: z.boolean(),
+  ready: z.boolean(),
+  channelBotAuthorizedAt: z.string().nullable(),
+  botUserId: z.string().nullable(),
+  botLogin: z.string().nullable(),
+  botAuthorizedAt: z.string().nullable(),
+  botAuthorizedBy: z.string().nullable(),
+  siteUrl: z.string()
+});
+
+export const chatAnnouncementResultSchema = z.object({
+  status: z.enum(["sent", "skipped", "failed"]),
+  message: z.string()
+});
+
+export type ChatStatusDto = z.infer<typeof chatStatusSchema>;
+export type ChatAnnouncementResultDto = z.infer<typeof chatAnnouncementResultSchema>;
 export type EventSubSubscriptionDto = z.infer<typeof eventSubSubscriptionSchema>;
 export type EventSubStatusDto = z.infer<typeof eventSubStatusSchema>;
 export type EventSubSyncResultDto = z.infer<typeof eventSubSyncResultSchema>;

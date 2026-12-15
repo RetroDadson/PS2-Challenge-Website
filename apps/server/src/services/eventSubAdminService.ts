@@ -52,16 +52,24 @@ export class EventSubAdminService {
     return user.twitchUserId;
   }
 
-  async recordAuthorization(broadcasterUserId: string, actor: EventSubAdminActor): Promise<void> {
+  async recordAuthorization(broadcasterUserId: string, actor: EventSubAdminActor, channelBot: boolean): Promise<void> {
     await this.db.transaction().execute(async (transaction) => {
+      const now = new Date();
       await transaction
         .updateTable("eventsub_state")
-        .set({ broadcaster_user_id: broadcasterUserId, authorized_at: new Date(), authorized_by_user_id: actor.id, revoked_at: null, revoked_reason: null })
+        .set({
+          broadcaster_user_id: broadcasterUserId,
+          authorized_at: now,
+          authorized_by_user_id: actor.id,
+          revoked_at: null,
+          revoked_reason: null,
+          channel_bot_authorized_at: channelBot ? now : null
+        })
         .where("id", "=", 1)
         .execute();
       await transaction
         .insertInto("sub_pick_audit")
-        .values({ actor_user_id: actor.id, actor_username: actor.username, action: "eventsub.authorize", target_type: "eventsub", target_id: null, details: { broadcasterUserId } })
+        .values({ actor_user_id: actor.id, actor_username: actor.username, action: "eventsub.authorize", target_type: "eventsub", target_id: null, details: { broadcasterUserId, channelBot } })
         .execute();
     });
   }

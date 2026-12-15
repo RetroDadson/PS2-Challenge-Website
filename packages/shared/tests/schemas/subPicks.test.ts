@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createSubGrantRequestSchema,
+  renderChatMessage,
   setSubEntryPickRequestSchema,
   subDrawSchedule,
   subGrantEntryCount,
@@ -57,6 +58,27 @@ describe("sub pick request schemas", () => {
     expect(setSubEntryPickRequestSchema.safeParse({ gameId: 0 }).success).toBe(false);
     expect(updateSubPickSettingsRequestSchema.safeParse({ spinDurationSeconds: 121 }).success).toBe(false);
     expect(updateSubPickSettingsRequestSchema.safeParse({ overlayMessage: " " }).success).toBe(false);
+    expect(updateSubPickSettingsRequestSchema.safeParse({ chatAnnouncementsEnabled: true, chatMessage: "Hi {user}" }).success).toBe(true);
+    expect(updateSubPickSettingsRequestSchema.safeParse({ chatMessage: " " }).success).toBe(false);
+    expect(updateSubPickSettingsRequestSchema.safeParse({ chatMessage: "x".repeat(401) }).success).toBe(false);
+    expect(updateSubPickSettingsRequestSchema.safeParse({ chatAnnouncementsEnabled: "yes" }).success).toBe(false);
     expect(updateSubPickSettingsRequestSchema.parse({ tier3Entries: 10 })).toEqual({ tier3Entries: 10 });
+  });
+});
+
+describe("chat messages", () => {
+  const values = { user: "ViewerOne", picks: 3, total: 5, url: "https://ps2.example/sub-picks/mine" };
+
+  it("fills in every placeholder and pluralises picks", () => {
+    expect(renderChatMessage("{user} earned {picks} pick{s}, {total} left: {url}", values)).toBe("ViewerOne earned 3 picks, 5 left: https://ps2.example/sub-picks/mine");
+    expect(renderChatMessage("{picks} pick{s}", { ...values, picks: 1 })).toBe("1 pick");
+  });
+
+  it("leaves unknown placeholders and placeholder-like names alone", () => {
+    expect(renderChatMessage("{unknown} {user}", { ...values, user: "{total}" })).toBe("{unknown} {total}");
+  });
+
+  it("keeps messages within Twitch's 500 character limit", () => {
+    expect(renderChatMessage(`{user}${"x".repeat(495)}`, values)).toHaveLength(500);
   });
 });

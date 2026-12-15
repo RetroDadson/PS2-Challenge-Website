@@ -7,6 +7,8 @@ import type {
   DeathCounterDto,
   EligibleGameDto,
   AssignEventSubReviewRequest,
+  ChatAnnouncementResultDto,
+  ChatStatusDto,
   EventSubReviewItemDto,
   EventSubReviewResultDto,
   EventSubStatusDto,
@@ -233,6 +235,11 @@ export const api = {
   retryEventSubReview: (messageId: string) =>
     request<EventSubReviewResultDto>(`/api/admin/eventsub/review/${encodeURIComponent(messageId)}/retry`, { method: "POST", body: "{}" }),
   syncEventSubSubscriptions: () => request<EventSubSyncResultDto>("/api/admin/eventsub/subscriptions", { method: "POST", body: "{}" }),
+  chatStatus: () => request<ChatStatusDto>("/api/admin/chat/status"),
+  createChatBotLoginLink: () => request<{ url: string; expiresAt: string }>("/api/admin/chat/bot-login-link", { method: "POST", body: "{}" }),
+  sendTestChatAnnouncement: () => request<ChatAnnouncementResultDto>("/api/admin/chat/test", { method: "POST", body: "{}" }),
+  retryGrantChatAnnouncement: (grantId: number) =>
+    request<ChatAnnouncementResultDto>(`/api/admin/sub-picks/grants/${grantId}/announce`, { method: "POST", body: "{}" }),
   challengeRunners: () => request<ChallengeRunnerDto[]>("/api/challenge-runners"),
   createChallengeRunner: (runner: ChallengeRunnerInput) =>
     request<ChallengeRunnerDto>("/api/admin/challenge-runners", { method: "POST", body: JSON.stringify(runner) }),
